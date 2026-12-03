@@ -13,6 +13,21 @@ log() { printf '\033[1;33m==>\033[0m %s\n' "$*"; }
 MANIFEST="$HOME/.local/state/omacosy/manifest"
 have() { [ -f "$MANIFEST" ] && grep -qxF "$1" "$MANIFEST"; }
 
+# Copied first, before anything is removed, and named at the end: your
+# settings, the record of what omacosy installed, the karabiner.json it
+# wrote, and your own app choices in the clone.
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+BACKUP="$HOME/omacosy-backup-$(date +%Y%m%d-%H%M%S)"
+backup() { # <path> <name in the backup>
+  [ -e "$1" ] || return 0
+  mkdir -p "$BACKUP"
+  cp -R "$1" "$BACKUP/$2" 2>/dev/null || log "WARNING: could not back up $1"
+}
+backup "$HOME/.config/omacosy" config-omacosy
+backup "$HOME/.local/state/omacosy" state-omacosy
+backup "$HOME/.config/karabiner/karabiner.json" karabiner.json
+backup "$REPO_DIR/config/apps.local.conf" apps.local.conf
+
 # --- 1. Stop the stack ------------------------------------------------------
 # Quitting the window manager restores windows it was managing —
 # whichever of the two is running (the OmniWM trial branch may have
@@ -83,8 +98,17 @@ if [ -f "$MANIFEST" ] && grep -q '^default ' "$MANIFEST"; then
   while read -r _ domain key type value; do
     if [ "$type" = "ABSENT" ]; then
       defaults delete "$domain" "$key" 2>/dev/null || true
-    else
-      defaults write "$domain" "$key" "-$type" "$value" 2>/dev/null || true
+      continue
+    fi
+    # defaults read prints a boolean as 1 or 0, which is how it was
+    # recorded, but defaults write takes only words: 1 printed defaults'
+    # help text and restored nothing
+    if [ "$type" = boolean ]; then
+      case "$value" in 1) value=true ;; 0) value=false ;; esac
+    fi
+    if { [ -z "$value" ] && [ "$type" != string ]; } \
+       || ! defaults write "$domain" "$key" "-$type" "$value" >/dev/null 2>&1; then
+      log "Could not restore $domain $key (recorded: $type '$value'); check it in System Settings"
     fi
   done < <(grep '^default ' "$MANIFEST")
 else
@@ -145,13 +169,6 @@ if have "had-karabiner-config" && [ -f "$HOME/.config/karabiner/karabiner.json.b
 else
   rm -f "$HOME/.config/karabiner/karabiner.json" "$HOME/.config/karabiner/karabiner.json.bak.omacosy"
   rmdir "$HOME/.config/karabiner" 2>/dev/null || true
-fi
-
-# Pre-omacosy, ~/.zshrc pointed at the old dotbot repo — relink if
-# nothing else restored it and that repo is still around.
-if [ ! -e "$HOME/.zshrc" ] && [ -f "$HOME/Documents/config/.dotfiles/zshrc" ]; then
-  log "Relinking ~/.zshrc to the legacy dotfiles repo"
-  ln -s "$HOME/Documents/config/.dotfiles/zshrc" "$HOME/.zshrc"
 fi
 
 # theme-set / theme-next out of ~/.local/bin — only when they are OUR
@@ -231,3 +248,13 @@ Done. Left in place on purpose:
     lists clean.
   - The repo itself and your shell tools (fzf, eza, zoxide, ...) are untouched.
 EOF
+
+if [ -d "$BACKUP" ]; then
+  echo
+  log "Your settings and the record of this install are saved in:"
+  log "  $BACKUP"
+fi
+# this window's shell still runs the setup omacosy installed, and the
+# prompt it draws with (starship) may just have been removed
+echo
+log "Open a new terminal window now: this one still uses omacosy's shell setup."
